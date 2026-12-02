@@ -201,6 +201,59 @@ def manage_label(original_label):
     return val
 
 
+# Names the O3 form engine puts in the expression context (see
+# getEvaluationContext() in openmrs-esm-form-engine-lib's expression-runner.ts
+# and common-expression-helpers.ts). A field id equal to one of these either
+# gets shadowed (skip logic and calculations read the patient's sex/age instead
+# of the answer) or overrides a helper used by other expressions.
+RESERVED_EXPRESSION_NAMES = {
+    # Set after the field values, so they hide a field with the same id
+    "sex", "age", "patient", "myValue", "HD", "visit", "visitType",
+    "visitTypeUuid", "_",
+    # Set before the field values, so a field with the same id breaks them
+    "mode", "previousEncounter", "today", "isEmpty", "isDateBefore",
+    "isDateAfter", "isDateAfterSimple", "addWeeksToDate", "addDaysToDate",
+    "useFieldValue", "doesNotMatchExpression", "calcBMI", "calcBSA", "calcEDD",
+    "calcMonthsOnART", "calcViralLoadStatus", "calcNextVisitDate",
+    "calcTreatmentEndDate", "calcAgeBasedOnDate", "calcGravida",
+    "calcWeightForHeightZscore", "calcBMIForAgeZscore", "calcHeightForAgeZscore",
+    "calcTimeDifference", "parseDate", "formatDate",
+    "extractRepeatingGroupValues", "resolve",
+    # JavaScript keywords and globals
+    "new", "class", "function", "return", "this", "true", "false", "null",
+    "undefined", "typeof", "delete", "void", "in", "of", "if", "else", "var",
+    "let", "const", "Math", "Date", "JSON", "Number", "String", "Object", "Array",
+}
+
+RESERVED_ID_REPLACEMENTS = {
+    "sex": "sexOfPatient",
+    "age": "ageOfPatient",
+    "patient": "patientAnswer",
+    "visit": "visitAnswer",
+    "visitType": "visitTypeAnswer",
+    "mode": "modeAnswer",
+}
+
+_RESERVED_ID_WARNINGS = set()
+
+
+def avoid_reserved_id(question_id):
+    """
+    Rename a question id that clashes with a name in the form engine's
+    expression context, so skip logic and calculations can read the field.
+    """
+    if question_id not in RESERVED_EXPRESSION_NAMES:
+        return question_id
+    new_id = RESERVED_ID_REPLACEMENTS.get(question_id, f"{question_id}Answer")
+    if question_id not in _RESERVED_ID_WARNINGS:
+        _RESERVED_ID_WARNINGS.add(question_id)
+        print(
+            f"Warning: question id '{question_id}' is reserved by the form engine's "
+            f"expression context; using '{new_id}' instead."
+        )
+    return new_id
+
+
 # Manage IDs
 def manage_id(
     original_id, id_type="question", question_id="None", all_questions_answers=None
@@ -247,6 +300,8 @@ def manage_id(
     cleaned_id = cleaned_id[0].lower() + cleaned_id[1:]
     if id_type == "answer" and cleaned_id == "other":
         cleaned_id = str(question_id) + str(cleaned_id.capitalize())
+    if id_type == "question":
+        cleaned_id = avoid_reserved_id(cleaned_id)
     if all_questions_answers is not None:
         duplicate_count = 1
         original_cleaned_id = cleaned_id
@@ -531,7 +586,7 @@ def generate_question(row, columns, question_translations):
 
     question_label = manage_label(original_question_label)
     question_id = (
-        row["Question ID"]
+        avoid_reserved_id(str(row["Question ID"]))
         if "Question ID" in columns and pd.notnull(row["Question ID"])
         else manage_id(original_question_label)
     )
